@@ -26,6 +26,8 @@ export interface CustomCardRow {
 	display_name: string | null;
 	image_drive_url: string | null;
 	image_storage_path: string | null;
+	art_storage_path: string | null;
+	back_image_storage_path: string | null;
 	oracle_id: string | null;
 	source_type: CardSourceType;
 	is_public: boolean;
@@ -45,12 +47,15 @@ export interface CustomCardRow {
 	set_name: string | null;
 	artist: string | null;
 	drive_folder_path: string | null;
+	layout: string | null;
+	editor_payload: Record<string, unknown> | null;
+	updated_at: string;
 }
 
 export const CUSTOM_CARD_SOURCE_SELECT = 'id, name, description, drive_folder_id, tags';
 
 export const CUSTOM_CARD_SELECT =
-	'id, source_id, name, raw_name, display_name, image_drive_url, image_storage_path, oracle_id, source_type, is_public, created_by, card_type, language, tags, set_code, collector_number, colors, color_identity, cmc, type_line, mana_cost, oracle_text, rarity, set_name, artist, drive_folder_path';
+	'id, source_id, name, raw_name, display_name, image_drive_url, image_storage_path, art_storage_path, back_image_storage_path, oracle_id, source_type, is_public, created_by, card_type, language, tags, set_code, collector_number, colors, color_identity, cmc, type_line, mana_cost, oracle_text, rarity, set_name, artist, drive_folder_path, layout, editor_payload, updated_at';
 
 export interface CustomCardQueryFilters {
 	name?: string;
@@ -63,6 +68,12 @@ export interface CustomCardQueryFilters {
 	oracleText?: string;
 	mpcTagsMustHave?: string[];
 	mpcTagsMustNotHave?: string[];
+	/**
+	 * Tags hidden by the viewer's profile (Ignored Tags setting). Cards carrying
+	 * any of these are excluded at the DB level so they never enter the result
+	 * set (no count skew, no client render). Lowercase, matching stored tags.
+	 */
+	ignoredTags?: string[];
 	oracleId?: string;
 	cardTypes?: CardType[];
 	order?: string;
@@ -161,6 +172,15 @@ export async function queryCustomCardRows(
 	if (filters.mpcTagsMustHave?.length) q = q.overlaps('tags', filters.mpcTagsMustHave);
 	if (filters.mpcTagsMustNotHave?.length)
 		q = filters.mpcTagsMustNotHave.reduce((acc, tag) => acc.not('tags', 'cs', `{${tag}}`), q);
+	// Profile-level ignored tags: exclude any card whose tags contain an ignored
+	// tag, case-insensitively. Stored tags carry meaningful casing (usernames,
+	// taxonomy), so we match against the generated lowercase mirror `tags_lower`
+	// (see migration 20260719130000) with each ignored tag lowercased.
+	if (filters.ignoredTags?.length)
+		q = filters.ignoredTags.reduce(
+			(acc, tag) => acc.not('tags_lower', 'cs', `{${tag.toLowerCase()}}`),
+			q
+		);
 	if (filters.oracleId) q = q.eq('oracle_id', filters.oracleId);
 	if (filters.colors?.length && filters.colorMatch === 'include')
 		q = q.overlaps('colors', filters.colors);
